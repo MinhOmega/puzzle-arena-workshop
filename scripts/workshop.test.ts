@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {hashDir, sha256Hex, treeHashOf} from './lib/hash.ts';
 import {approve, latestApproved, revoke, verifyAppendOnly, verifyRegistry, type CheckReport, type Registry, type Reviewers} from './lib/registry.ts';
 import {checkGameJsonFile, licenseProblem} from './lib/game-json.ts';
-import {main, renderCodeowners, scope} from './workshop.ts';
+import {DEPENDABOT, REGISTRY_BOT, main, registryPrProblems, renderCodeowners, scope} from './workshop.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temps: string[] = [];
@@ -67,15 +67,71 @@ describe('tree hash (sha256-tree-v1)', () => {
 describe('PR scope', () => {
   it('accepts one game, rejects two games, registry edits and removals by contributors', () => {
     const exists = 'example--home-tiles';
-    assert.deepEqual(scope([`games/${exists}/engine.ts`, `games/${exists}/assets/a.png`], 'someone', ['MinhOmega']), {game: exists, error: null});
+    assert.deepEqual(scope([`games/${exists}/engine.ts`, `games/${exists}/assets/a.png`], 'someone', ['MinhOmega']), {game: exists, error: null, kind: 'game'});
     assert.match(scope([`games/${exists}/engine.ts`, 'games/acme--b/engine.ts'], 'someone', ['MinhOmega']).error!, /one game per PR/);
     assert.match(scope([`games/${exists}/engine.ts`, 'registry/approved.json'], 'someone', ['MinhOmega']).error!, /only change files inside one games/);
     assert.match(scope(['games/acme--gone/engine.ts'], 'someone', ['MinhOmega']).error!, /removed/);
-    assert.deepEqual(scope(['README.md', 'scripts/workshop.ts'], 'MinhOmega', ['MinhOmega']), {game: null, error: null});
+    assert.deepEqual(scope(['README.md', 'scripts/workshop.ts'], 'MinhOmega', ['MinhOmega']), {game: null, error: null, kind: 'infra'});
     // a new game exists only in the PR head (the job runs the base scripts on the extracted head)
     const head = tmp();
     mkdirSync(join(head, 'games/acme--new'), {recursive: true});
-    assert.deepEqual(scope(['games/acme--new/engine.ts'], 'someone', ['MinhOmega'], head), {game: 'acme--new', error: null});
+    assert.deepEqual(scope(['games/acme--new/engine.ts'], 'someone', ['MinhOmega'], head), {game: 'acme--new', error: null, kind: 'game'});
+  });
+});
+
+describe('bot PRs (approve-workflow registry PRs, Dependabot)', () => {
+  const RF = ['registry/approved.json', 'README.md'];
+  it('registry PRs: only the bot, only a registry/<id>-v<n> branch, only approved.json + README', () => {
+    assert.deepEqual(scope(RF, REGISTRY_BOT, [], ROOT, 'registry/acme--river-v2'), {game: null, error: null, kind: 'registry'});
+    assert.match(scope(RF, REGISTRY_BOT, [], ROOT, 'main').error!, /registry\/<id>-v<version> branch/);
+    assert.match(scope(RF, REGISTRY_BOT, [], ROOT, 'registry/acme--river-v2; rm').error!, /branch/);
+    assert.match(scope([...RF, 'scripts/workshop.ts'], REGISTRY_BOT, [], ROOT, 'registry/acme--river-v2').error!, /also changed: scripts\/workshop\.ts/);
+    assert.match(scope([...RF, 'games/acme--river/engine.ts'], REGISTRY_BOT, [], ROOT, 'registry/acme--river-v2').error!, /may only change/);
+    assert.match(scope(['README.md'], REGISTRY_BOT, [], ROOT, 'registry/acme--river-v2').error!, /must change registry\/approved\.json/);
+    // anyone else on a registry/* branch is a contributor: registry edits refused
+    assert.match(scope(RF, 'mallory', ['MinhOmega'], ROOT, 'registry/acme--river-v2').error!, /only change files inside one games/);
+  });
+  it('Dependabot: only workflow files', () => {
+    assert.deepEqual(scope(['.github/workflows/check.yml'], DEPENDABOT, []), {game: null, error: null, kind: 'infra'});
+    assert.match(scope(['.github/workflows/check.yml', 'scripts/workshop.ts'], DEPENDABOT, []).error!, /may only change/);
+    assert.match(scope(['registry/approved.json'], DEPENDABOT, []).error!, /may only change/);
+  });
+  it('registryPrProblems: exactly one appended version matching the branch, append-only', () => {
+    const base = emptyReg();
+    approve(base, reviewers, input('a'));
+    const next = JSON.parse(JSON.stringify(base)) as Registry;
+    approve(next, reviewers, input('b', {report: report({metrics: {engineVersion: 2}})}));
+    assert.deepEqual(registryPrProblems(RF, 'registry/acme--river-v2', base, next), []);
+    assert.match(registryPrProblems(RF, 'registry/acme--river-v3', base, next).join(), /branch name says acme--river@3/);
+    assert.match(registryPrProblems(RF, 'registry/acme--river-v2', emptyReg(), next).join(), /exactly one approved version \(adds 2\)/);
+    const tampered = JSON.parse(JSON.stringify(next)) as Registry;
+    tampered.games['acme--river']!.versions[0]!.approvedBy = ['someone-else'];
+    assert.match(registryPrProblems(RF, 'registry/acme--river-v2', base, tampered).join(), /modified/);
+  });
+  it('CLI registry-pr-check on a fixture: what the approve workflow runs before posting statuses', () => {
+    const root = tmp();
+    for (const p of ['README.md', 'reviewers.json', 'registry', 'games', '.github']) cpSync(join(ROOT, p), join(root, p), {recursive: true});
+    process.env.WORKSHOP_ROOT = root;
+    try {
+      const base = join(root, 'approved.base.json');
+      cpSync(join(root, 'registry/approved.json'), base);
+      const reg = JSON.parse(readFileSync(base, 'utf8')) as Registry;
+      const id = Object.keys(reg.games)[0] ?? 'example--home-tiles';
+      const next = (reg.games[id]?.versions.at(-1)?.version ?? 0) + 1;
+      const rep = join(root, 'check.json');
+      writeFileSync(rep, JSON.stringify(report({id, metrics: {engineVersion: next}})));
+      assert.equal(main(['approve', '--game', id, '--commit', SHA('e'), '--dir', join(root, 'games', id), '--report', rep, '--approver', 'MinhOmega', '--sdk-commit', SHA('d'), '--at', '2026-12-05T10:00:00.000Z'], () => {}), 0);
+      const changed = join(root, 'changed.txt');
+      writeFileSync(changed, 'registry/approved.json\nREADME.md\n');
+      const args = ['registry-pr-check', '--changed', changed, '--base', base, '--head-ref', `registry/${id}-v${next}`];
+      assert.equal(main(args, () => {}), 1); // README gallery not regenerated yet
+      main(['gallery'], () => {});
+      assert.equal(main(args, () => {}), 0);
+      writeFileSync(changed, 'registry/approved.json\nREADME.md\nscripts/workshop.ts\n');
+      assert.equal(main(args, () => {}), 1);
+    } finally {
+      delete process.env.WORKSHOP_ROOT;
+    }
   });
 });
 
@@ -172,6 +228,8 @@ describe('CLI on a fixture workshop', () => {
   it('approve → gallery → revoke → gallery, CODEOWNERS in sync', () => {
     const root = tmp();
     for (const p of ['README.md', 'reviewers.json', 'registry', 'games', '.github']) cpSync(join(ROOT, p), join(root, p), {recursive: true});
+    // start from an empty registry (the committed one already approves the example)
+    writeFileSync(join(root, 'registry/approved.json'), JSON.stringify(emptyReg()));
     process.env.WORKSHOP_ROOT = root;
     try {
       const out: string[] = [];

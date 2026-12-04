@@ -35,8 +35,10 @@ deployment servers". The validator is a quality gate, not a security boundary. R
 ## Approve (after merge)
 1. Actions → **approve** → Run workflow with `game` = id and `commit` = the merge commit SHA on main.
 2. Confirm the `approval` environment gate (owner).
-3. Review and merge the generated `registry: approve <id>@<version>` PR. Installers only see the approval once it
-   is on main.
+3. Review and merge the generated `registry: approve <id>@<version>` PR (author `github-actions[bot]`). It changes
+   only `registry/approved.json` and `README.md`. Its two required checks are reported as commit statuses by the
+   approve run, so a normal code-owner review merges it: do **not** use the admin bypass. Installers only see the
+   approval once it is on main.
 
 ## Revoke
 See [SECURITY.md](SECURITY.md). Revoke first, investigate after: a revoked version can no longer be installed, and
