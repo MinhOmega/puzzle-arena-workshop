@@ -1,0 +1,16 @@
+{
+  "id": "example--home-tiles",
+  "name": "Về Chỗ",
+  "description": "Đổi chỗ hai ô bất kỳ để đưa mọi số về đúng vị trí. Game mẫu của SDK: luôn giải được, số lần đổi tối thiểu chính xác.",
+  "author": "Vo Ngoc Quang Minh",
+  "github": "MinhOmega",
+  "license": "Apache-2.0",
+  "screenshots": [
+    "assets/screenshot-phone.png"
+  ],
+  "sdkVersion": 1,
+  "tags": [
+    "logic",
+    "example"
+  ]
+}

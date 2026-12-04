@@ -1,0 +1,6 @@
+{
+  "$comment": "The Puzzle Arena SDK (validator, template, contract) this workshop checks games against, pinned to an exact commit. CI checks it out into .sdk/ and runs `npm ci --ignore-scripts` there. Locally, set PA_SDK_DIR to an SDK or Puzzle Arena checkout. See docs/REGISTRY.md.",
+  "repository": "MinhOmega/puzzle-arena-sdk",
+  "commit": "177425579a2a6f2eed8a7c4089c06fb6d4ab8bda",
+  "sdkVersion": 1
+}

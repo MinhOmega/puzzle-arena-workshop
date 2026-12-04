@@ -1,0 +1,7 @@
+{
+  "$comment": "Who may approve games. CODEOWNERS is generated from this file (npm run codeowners); CI checks they agree. See docs/APPROVAL.md.",
+  "approvers": ["MinhOmega"],
+  "maintainers": ["MinhOmega"],
+  "minApprovals": 1,
+  "allowSelfApproval": true
+}

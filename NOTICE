@@ -1,0 +1,9 @@
+Puzzle Arena Workshop
+Copyright 2026 Vo Ngoc Quang Minh
+
+The workshop infrastructure (scripts, workflows, documentation, registry tooling) is licensed under the Apache
+License, Version 2.0 (see LICENSE).
+
+Each game under games/<id>/ is licensed by its authors under the OSI-approved licence declared in its
+games/<id>/game.json ("license"). Those games are not covered by the Apache License unless their game.json
+says so.

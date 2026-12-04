@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Vo Ngoc Quang Minh
+# SPDX-License-Identifier: Apache-2.0
+# Checks every pull request. Runs the PR's code (an untrusted game) only with a READ-ONLY token and no secrets:
+#  - trigger is `pull_request` (never `pull_request_target`): fork PRs get no secrets and a read-only token;
+#  - `permissions: contents: read` for every job; `persist-credentials: false` on checkouts;
+#  - third-party actions pinned to full commit SHAs; every job has a timeout;
+#  - untrusted values (logins, file names) reach shell steps through env vars, never through ${{ }} interpolation.
+# Approval and the registry are NOT touched here: see approve.yml and docs/APPROVAL.md.
+name: check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    # TRUSTED gate: runs this repository's scripts from the BASE commit on the PR head's files as data, so a PR
+    # cannot weaken its own scope/licence/registry checks by editing scripts/ (a PR that edits .github/ itself
+    # needs a maintainer review through CODEOWNERS anyway, see docs/APPROVAL.md)
+    name: scope (one game per PR, no registry edits)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      game: ${{ steps.scope.outputs.game }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Fetch the PR head as data (never executed in this job)
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          git cat-file -e "$HEAD_SHA^{commit}"
+          mkdir -p "$RUNNER_TEMP/head"
+          git archive "$HEAD_SHA" games registry reviewers.json README.md .github/CODEOWNERS | tar -x -C "$RUNNER_TEMP/head"
+      - name: Changed files must stay inside one games/<id>/
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
+          node scripts/workshop.ts scope "$RUNNER_TEMP/changed.txt" --actor "$PR_AUTHOR" --head "$RUNNER_TEMP/head" >> "$GITHUB_OUTPUT"
+      - name: game.json present, OSI-approved licence
+        if: steps.scope.outputs.game != ''
+        env:
+          GAME: ${{ steps.scope.outputs.game }}
+        run: WORKSHOP_ROOT="$RUNNER_TEMP/head" node scripts/workshop.ts check-game-json "$GAME"
+      - name: Registry append-only, CODEOWNERS and gallery consistent
+        run: |
+          cp registry/approved.json "$RUNNER_TEMP/approved.base.json"
+          export WORKSHOP_ROOT="$RUNNER_TEMP/head"
+          node scripts/workshop.ts verify-registry --base "$RUNNER_TEMP/approved.base.json"
+          node scripts/workshop.ts codeowners --check
+          node scripts/workshop.ts gallery --check
+
+  check:
+    # UNTRUSTED code (the game and its tests) with a read-only token and no secrets
+    name: game-check
+    needs: scope
+    if: needs.scope.outputs.game != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned SDK
+        id: sdk
+        run: |
+          echo "repository=$(node -p "require('./sdk.json').repository")" >> "$GITHUB_OUTPUT"
+          echo "commit=$(node -p "require('./sdk.json').commit")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.sdk.outputs.repository }}
+          ref: ${{ steps.sdk.outputs.commit }}
+          path: .sdk
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the SDK (lockfile, no install scripts)
+        working-directory: .sdk
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: game-check (full run, module tests included)
+        env:
+          GAME: ${{ needs.scope.outputs.game }}
+        run: |
+          set +e
+          node .sdk/scripts/game-check.ts "games/$GAME" --json > "$RUNNER_TEMP/check.json"
+          code=$?
+          set -e
+          node scripts/workshop.ts summary "$RUNNER_TEMP/check.json" >> "$GITHUB_STEP_SUMMARY"
+          exit $code

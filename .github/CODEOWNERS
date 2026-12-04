@@ -1,0 +1,11 @@
+# GENERATED from reviewers.json by `npm run codeowners` (CI checks they agree). See docs/APPROVAL.md.
+# Every path needs a review from an approver; registry and infrastructure need a maintainer.
+*                 @MinhOmega
+/registry/        @MinhOmega
+/.github/         @MinhOmega
+/scripts/         @MinhOmega
+/reviewers.json   @MinhOmega
+/sdk.json         @MinhOmega
+/LICENSE          @MinhOmega
+/NOTICE           @MinhOmega
+/REUSE.toml       @MinhOmega

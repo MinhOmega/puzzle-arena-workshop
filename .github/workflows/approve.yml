@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: 2026 Vo Ngoc Quang Minh
+# SPDX-License-Identifier: Apache-2.0
+# Owner approval of ONE game version, after its PR was reviewed and merged (docs/APPROVAL.md).
+#
+# Why workflow_dispatch and not a label: label events on PRs need `pull_request_target` (write token next to
+# untrusted code) or extra workflows; a dispatch can only be started by people with write access, is restricted
+# below to reviewers.json approvers, and is gated by the `approval` environment (required reviewer = owner).
+#
+# Two jobs, so the untrusted game code never runs with a write token:
+#   verify  (contents: read)  checks out the game at the merged commit, runs the pinned SDK validator, computes the
+#                              treeHash, and uploads {report, files} as an artifact;
+#   record  (contents: write, pull-requests: write) runs ONLY this repo's scripts from main: appends the entry to
+#                              registry/approved.json, regenerates the gallery, tags <id>@<version> at the game
+#                              commit, and opens a registry PR that a maintainer merges (CODEOWNERS on /registry/).
+name: approve
+
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: 'Game id (<namespace>--<game>)'
+        required: true
+        type: string
+      commit:
+        description: 'Full 40-hex SHA of the merge commit on main that contains the reviewed version'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: approve-registry
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: approval
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.report.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Inputs, approver and ancestry
+        env:
+          GAME: ${{ inputs.game }}
+          COMMIT: ${{ inputs.commit }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          [[ "$GAME" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*--[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || { echo "bad game id"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be a full SHA"; exit 1; }
+          node scripts/workshop.ts is-approver "$ACTOR"
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "$COMMIT is not on main (merge the PR first)"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/game"
+          git archive "$COMMIT" "games/$GAME" | tar -x -C "$RUNNER_TEMP/game"
+          WORKSHOP_ROOT="$RUNNER_TEMP/game" node scripts/workshop.ts check-game-json "$GAME"
+      - name: Read the pinned SDK
+        id: sdk
+        run: |
+          echo "repository=$(node -p "require('./sdk.json').repository")" >> "$GITHUB_OUTPUT"
+          echo "commit=$(node -p "require('./sdk.json').commit")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.sdk.outputs.repository }}
+          ref: ${{ steps.sdk.outputs.commit }}
+          path: .sdk
+          persist-credentials: false
+      - working-directory: .sdk
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Full game-check at the merged commit
+        id: report
+        env:
+          GAME: ${{ inputs.game }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          set +e
+          node .sdk/scripts/game-check.ts "$RUNNER_TEMP/game/games/$GAME" --json > "$RUNNER_TEMP/out/check.json"
+          code=$?
+          set -e
+          node scripts/workshop.ts summary "$RUNNER_TEMP/out/check.json" >> "$GITHUB_STEP_SUMMARY"
+          test $code -eq 0
+          echo "version=$(node -p "require(process.env.RUNNER_TEMP + '/out/check.json').metrics.engineVersion")" >> "$GITHUB_OUTPUT"
+          cp -R "$RUNNER_TEMP/game/games/$GAME" "$RUNNER_TEMP/out/files"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: approval
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  record:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: approval
+          path: ${{ runner.temp }}/approval
+      - name: Append to the registry (trusted scripts from main only; the artifact is data)
+        env:
+          GAME: ${{ inputs.game }}
+          COMMIT: ${{ inputs.commit }}
+          ACTOR: ${{ github.actor }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "bad version"; exit 1; }
+          SDK_COMMIT=$(node -p "require('./sdk.json').commit")
+          cp registry/approved.json "$RUNNER_TEMP/approved.base.json"
+          # re-derive the files from the commit (do not trust the artifact's copy) and compare hashes
+          mkdir -p "$RUNNER_TEMP/fresh"
+          git archive "$COMMIT" "games/$GAME" | tar -x -C "$RUNNER_TEMP/fresh"
+          A=$(node scripts/workshop.ts hash "$RUNNER_TEMP/fresh/games/$GAME")
+          B=$(node scripts/workshop.ts hash "$RUNNER_TEMP/approval/files")
+          [ "$A" = "$B" ] || { echo "artifact does not match the commit ($A vs $B)"; exit 1; }
+          # approvers = the dispatching approver + approvers who APPROVED the PR that brought the commit (minApprovals)
+          APPROVERS=(--approver "$ACTOR")
+          PR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/pulls" --jq '.[0].number // empty')
+          if [ -n "$PR" ]; then
+            for u in $(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq '[.[] | select(.state == "APPROVED") | .user.login] | unique | .[]'); do
+              if node scripts/workshop.ts is-approver "$u" 2>/dev/null; then APPROVERS+=(--approver "$u"); fi
+            done
+          fi
+          node scripts/workshop.ts approve --game "$GAME" --commit "$COMMIT" --dir "$RUNNER_TEMP/fresh/games/$GAME" \
+            --report "$RUNNER_TEMP/approval/check.json" "${APPROVERS[@]}" --sdk-commit "$SDK_COMMIT"
+          node scripts/workshop.ts verify-registry --base "$RUNNER_TEMP/approved.base.json"
+          node scripts/workshop.ts gallery
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$GAME@$VERSION" "$COMMIT" -m "approved $GAME@$VERSION by $ACTOR ($A)"
+          git push origin "refs/tags/$GAME@$VERSION"
+          BRANCH="registry/$GAME-v$VERSION"
+          git switch -c "$BRANCH"
+          git add registry/approved.json README.md
+          git commit -m "registry: approve $GAME@$VERSION ($A)"
+          git push origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "registry: approve $GAME@$VERSION" \
+            --body "Approved by @$ACTOR via the approve workflow. treeHash $A, commit $COMMIT. Merging this PR publishes the approval to installers."

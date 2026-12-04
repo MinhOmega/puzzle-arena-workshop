@@ -1,0 +1,9 @@
+# Licensing of the workshop infrastructure (https://reuse.software). Games under games/ are NOT covered here:
+# each game's licence is the one declared in games/<id>/game.json (see NOTICE).
+version = 1
+
+[[annotations]]
+path = ["*", ".github/**", "docs/**", "scripts/**", "registry/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Vo Ngoc Quang Minh"
+SPDX-License-Identifier = "Apache-2.0"

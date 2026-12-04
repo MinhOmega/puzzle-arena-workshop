@@ -1,0 +1,23 @@
+{
+  "name": "puzzle-arena-workshop",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.1.0",
+  "description": "Community gallery of Puzzle Arena game modules. Every version is approved by a reviewer and pinned to a commit SHA + content hash.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test scripts/*.test.ts",
+    "typecheck": "tsc -p .",
+    "gallery": "node scripts/workshop.ts gallery",
+    "registry:verify": "node scripts/workshop.ts verify-registry",
+    "codeowners": "node scripts/workshop.ts codeowners",
+    "hash": "node scripts/workshop.ts hash"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
