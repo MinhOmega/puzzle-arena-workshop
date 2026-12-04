@@ -1,5 +1,76 @@
 {
   "schemaVersion": 1,
   "hashAlgorithm": "sha256-tree-v1",
-  "games": {}
+  "games": {
+    "example--home-tiles": {
+      "versions": [
+        {
+          "version": 1,
+          "commit": "8b1816665abdfd76a5b0539b5caed3ffcd1820ea",
+          "tag": "example--home-tiles@1",
+          "treeHash": "sha256:c561323baa53c5c336a3eb4a13470ace847bbc35942d953b97a082f6dc4c9c5a",
+          "files": [
+            {
+              "path": "DIFFICULTY.md",
+              "size": 2537,
+              "sha256": "fbd0700b62019dcab252e299f519e0fb3b3b796e7f3d05dc8e7d800c7a8a0af6"
+            },
+            {
+              "path": "View.tsx",
+              "size": 7557,
+              "sha256": "7a306e113f6c81623bdf18dd747aeb3dd0c5f86790d26eb6103e803442a0f5c5"
+            },
+            {
+              "path": "assets/screenshot-phone.png",
+              "size": 32176,
+              "sha256": "caae17d46795001dd0b13a09f3f8e00d015b15fb9932032bde7adaaa5253d9a3"
+            },
+            {
+              "path": "engine.test.ts",
+              "size": 3921,
+              "sha256": "2b605e41c53805c925e81e4500d0514d837aba5ec8fa34e9a56176f6576a7f83"
+            },
+            {
+              "path": "engine.ts",
+              "size": 10347,
+              "sha256": "427611416701cb27ec630bb63910915b35895af69b13ab05d9cd02edb7a884d9"
+            },
+            {
+              "path": "game.json",
+              "size": 452,
+              "sha256": "1311d7e0f76da7e22d67ac6245f758affd297139269266aead40112d830d5df2"
+            },
+            {
+              "path": "index.ts",
+              "size": 333,
+              "sha256": "5aef8901504f7c14b0a02900dddf470e98b2fdc0b681f2bc5d3c517bbbe38684"
+            },
+            {
+              "path": "meta.ts",
+              "size": 2089,
+              "sha256": "5b28aa3818ed67bd80b0689c3b0a7e0c8de7dcd843e5df1037e027baf74eaa0f"
+            }
+          ],
+          "approvedBy": [
+            "MinhOmega"
+          ],
+          "approvedAt": "2026-12-04T15:07:59.530Z",
+          "check": {
+            "ok": true,
+            "validatorVersion": 2,
+            "summary": {
+              "pass": 45,
+              "fail": 0,
+              "warn": 0,
+              "skip": 2
+            }
+          },
+          "sdkVersion": 1,
+          "sdkCommit": "177425579a2a6f2eed8a7c4089c06fb6d4ab8bda",
+          "license": "Apache-2.0",
+          "author": "MinhOmega"
+        }
+      ]
+    }
+  }
 }
