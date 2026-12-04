@@ -23,7 +23,9 @@ jobs:
   scope:
     # TRUSTED gate: runs this repository's scripts from the BASE commit on the PR head's files as data, so a PR
     # cannot weaken its own scope/licence/registry checks by editing scripts/ (a PR that edits .github/ itself
-    # needs a maintainer review through CODEOWNERS anyway, see docs/APPROVAL.md)
+    # needs a maintainer review through CODEOWNERS anyway, see docs/APPROVAL.md). Bot PRs: github-actions[bot] registry
+    # PRs (registry/<id>-v<n>: approved.json + README only) and dependabot[bot] (workflow files only), see
+    # docs/APPROVAL.md "Bot pull requests". GitHub runs nothing for the former; the approve run reports their checks.
     name: scope (one game per PR, no registry edits)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -53,14 +55,24 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
-          node scripts/workshop.ts scope "$RUNNER_TEMP/changed.txt" --actor "$PR_AUTHOR" --head "$RUNNER_TEMP/head" >> "$GITHUB_OUTPUT"
+          node scripts/workshop.ts scope "$RUNNER_TEMP/changed.txt" --actor "$PR_AUTHOR" --head "$RUNNER_TEMP/head" \
+            --head-ref "$HEAD_REF" >> "$GITHUB_OUTPUT"
       - name: game.json present, OSI-approved licence
         if: steps.scope.outputs.game != ''
         env:
           GAME: ${{ steps.scope.outputs.game }}
         run: WORKSHOP_ROOT="$RUNNER_TEMP/head" node scripts/workshop.ts check-game-json "$GAME"
+      - name: Registry PR from the approve workflow (exactly one new version, branch matches)
+        if: steps.scope.outputs.kind == 'registry'
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          cp registry/approved.json "$RUNNER_TEMP/approved.main.json"
+          WORKSHOP_ROOT="$RUNNER_TEMP/head" node scripts/workshop.ts registry-pr-check --changed "$RUNNER_TEMP/changed.txt" \
+            --base "$RUNNER_TEMP/approved.main.json" --head-ref "$HEAD_REF"
       - name: Registry append-only, CODEOWNERS and gallery consistent
         run: |
           cp registry/approved.json "$RUNNER_TEMP/approved.base.json"

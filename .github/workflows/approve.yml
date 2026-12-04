@@ -104,6 +104,14 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # only to report the required check contexts on the registry PR (GitHub starts no workflow for a PR opened
+      # with GITHUB_TOKEN, so `check` never runs there); see the last step and docs/APPROVAL.md
+      statuses: write
+    env:
+      # MUST equal the required status checks of the main branch ruleset (the job names in check.yml)
+      REQUIRED_CHECKS: |
+        scope (one game per PR, no registry edits)
+        game-check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,6 +125,7 @@ jobs:
           name: approval
           path: ${{ runner.temp }}/approval
       - name: Append to the registry (trusted scripts from main only; the artifact is data)
+        id: record
         env:
           GAME: ${{ inputs.game }}
           COMMIT: ${{ inputs.commit }}
@@ -154,6 +163,25 @@ jobs:
           git switch -c "$BRANCH"
           git add registry/approved.json README.md
           git commit -m "registry: approve $GAME@$VERSION ($A)"
+          # the same assertions the required checks make on any PR, by main's scripts, BEFORE anything is pushed
+          git diff --name-only origin/main...HEAD > "$RUNNER_TEMP/changed.txt"
+          node scripts/workshop.ts registry-pr-check --changed "$RUNNER_TEMP/changed.txt" \
+            --base "$RUNNER_TEMP/approved.base.json" --head-ref "$BRANCH"
           git push origin "$BRANCH"
           gh pr create --base main --head "$BRANCH" --title "registry: approve $GAME@$VERSION" \
-            --body "Approved by @$ACTOR via the approve workflow. treeHash $A, commit $COMMIT. Merging this PR publishes the approval to installers."
+            --body "Approved by @$ACTOR via the approve workflow. treeHash $A, commit $COMMIT. Merging this PR publishes the approval to installers. Required checks are reported by the approve run (registry-pr-check); a code-owner review is still required."
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Report the required checks on the registry PR (registry-pr-check passed above)
+        env:
+          SHA: ${{ steps.record.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while IFS= read -r ctx; do
+            [ -n "$ctx" ] || continue
+            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -f state=success -f context="$ctx" -f target_url="$URL" \
+              -f description="registry PR checked by the approve workflow (registry-pr-check)" > /dev/null
+          done <<< "$REQUIRED_CHECKS"
