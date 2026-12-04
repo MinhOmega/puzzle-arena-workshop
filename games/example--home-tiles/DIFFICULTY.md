@@ -36,3 +36,4 @@ back to its home cell (reading order or snake order).
 
 ## Performance
 Generation is O(n) with no search (n ≤ 64): well under 1 ms. `apply()` copies one array of ≤ 64 numbers.
+
